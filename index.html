@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ApuSign: crear documento</title>
+<meta name="claude:search" content="Prototipo de un asistente de cinco pasos para crear un documento y enviarlo a firmar: documentos, usuarios, roles, flujo de firma y resumen.">
+<style>
+:root{--background:#F6F5F7;--surface:#FFFFFF;--surface-muted:#F7F4F6;--border:#E5E1E6;--border-strong:#D9D3D9;--foreground:#1B1A1C;--muted-foreground:#6E6870;--primary:#501649;--primary-hover:#45123F;--accent:#A02B93;--ring:rgb(160 43 147 / 0.25);--err:#c4161c;color-scheme:light}
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:inherit}
+body{margin:0;background:var(--background);color:var(--foreground);font:15px/1.45 "Segoe UI",system-ui,sans-serif}
+header{background:var(--surface);border-bottom:1px solid var(--border);padding:14px 24px;font-size:24px;font-weight:700}
+header span{color:var(--accent)}
+main{max-width:1000px;margin:auto;padding:24px 16px}
+nav{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-bottom:20px;overflow-x:auto}
+section{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:20px;margin-bottom:16px}
+h2{margin:0;font-size:20px}p{color:var(--muted-foreground);margin:4px 0 16px}
+.g{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-bottom:12px}
+label{display:block;font-weight:600;font-size:14px}
+input,select,textarea{display:block;width:100%;margin-top:4px;padding:9px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--foreground);font:inherit;font-weight:400}
+input[type=checkbox]{display:inline;width:auto;margin-right:6px}
+button{font:inherit;padding:9px 16px;border-radius:8px;border:1px solid var(--border);background:var(--surface);color:var(--foreground);cursor:pointer}
+.p{background:var(--primary);color:#fff;border-color:var(--primary);font-weight:600}
+button:disabled{opacity:.45;cursor:default}
+nav button{text-align:left;white-space:nowrap}
+nav [aria-current]{border-bottom:4px solid var(--primary);font-weight:600}
+.w{overflow-x:auto}table{width:100%;border-collapse:collapse;margin:8px 0}
+th,td{text-align:left;padding:8px;border-bottom:1px solid var(--border);white-space:nowrap}td select{min-width:140px}
+footer{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+#msg{margin-left:auto;color:var(--muted-foreground)}.e{color:var(--err)}
+input,select,textarea,button{border-color:var(--border-strong)}
+button:hover:enabled{background:var(--surface-muted)}
+.p{border-color:var(--primary)}.p:hover:enabled{background:var(--primary-hover)}
+th{background:var(--surface-muted)}
+:focus-visible{outline:3px solid var(--ring)}
+</style>
+</head>
+<body>
+<header>Apu<span>Sign</span></header>
+<main>
+<h1>Crear documento</h1>
+<nav id="nav"></nav>
+<section id="view"></section>
+<section><footer><button id="back">Atrás</button><span id="msg" aria-live="polite"></span><button class="p" id="next">Continuar</button></footer></section>
+</main>
+<script>
+const steps=['Documentos','Posiciones','Rol','Flujo','Resumen'];
+const S={step:0,max:0,files:[],titulo:'',asunto:'',detalle:'',dias:'7',users:[],roles:['ADMIN','Gerente','Legal'],flujo:'',paralelo:false,sent:false,nuevo:false,fname:'',prev:[],act:null};
+// Flujos de ejemplo: reemplazar por los que devuelva tu API
+const FLOWS={'componente':[['ADMIN','Firmante']],'componente externo':[['Gerente','Firmante'],['Legal','Validador']],'componente externo 2':[['Legal','Validador'],['Gerente','Firmante'],['ADMIN','Firmante']]};
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const opts=(a,v,ph)=>(ph?`<option value="">${ph}</option>`:'')+a.map(o=>`<option ${o===v?'selected':''}>${esc(o)}</option>`).join('');
+const table=(h,rows)=>`<div class="w"><table><tr>${h.map(x=>`<th>${x}</th>`).join('')}</tr>${rows}</table></div>`;
+const field=(k,l,t='text')=>`<label>${l}<input type="${t}" data-s="${k}" value="${esc(S[k])}"></label>`;
+const signers=()=>S.users.filter(u=>u.tipo==='Firmante');
+const userForm=()=>`<div class="g"><label>Nombre completo<input id="n"></label><label>Tipo de doc.<select id="td">${opts(['DNI','CE'])}</select></label><label>Nro. documento<input id="nd"></label><label>Celular<input id="c" type="tel"></label><label>Correo<input id="m" type="email"></label></div><label><input type="checkbox" id="x">Es externo a la empresa</label>`;
+const actorPanel=()=>{
+ if(S.act===null)return '<p><button class="p" data-a="actor">+ Agregar Actor</button></p>';
+ if(!S.act)return '<h2>¿Qué actor quieres agregar?</h2><p><button data-a="kind" data-k="Firmante">Firmante</button> <button data-a="kind" data-k="Validador">Validador</button> <button data-a="closea">Cancelar</button></p>';
+ const free=S.users.map((u,i)=>u.tipo?'':`<option value="${i}">${esc(u.n)} (${esc(u.rol)})</option>`).join('');
+ return `<h2>Agregar ${S.act.toLowerCase()}</h2>${free?`<div class="g"><label>Usuario ya registrado<select id="ex"><option value="">Registrar uno nuevo</option>${free}</select></label></div>`:''}<p>Para un usuario nuevo, completa sus datos.</p>${userForm()}<div class="g"><label>Rol<select id="nr">${opts(S.roles,'','Seleccionar rol')}</select></label></div><p><button class="p" data-a="addf">Agregar ${S.act.toLowerCase()}</button> <button data-a="closea">Cancelar</button></p>`};
+const views=[
+()=>`<h2>Sube tus documentos</h2><p>Hasta 5 archivos PDF de 10 MB cada uno.</p><label>Archivos<input type="file" id="f" accept="application/pdf" multiple></label>${table(['Archivo',''],S.files.map((f,i)=>`<tr><td>${esc(f)}</td><td><button data-a="delf" data-i="${i}">Quitar</button></td></tr>`).join(''))}<div class="g">${field('titulo','Título')}${field('asunto','Asunto')}${field('detalle','Detalle (opcional)')}<label>Días para expiración<select data-s="dias">${opts(['3','7','15','30'],S.dias)}</select></label></div>`,
+()=>`<h2>Usuarios del documento</h2><p>Agrega a las personas que participarán en el flujo.</p>${userForm()}<p><button data-a="add">Agregar usuario</button></p>${S.users.length?table(['Nombre','Documento','Correo','Origen',''],S.users.map((u,i)=>`<tr><td>${esc(u.n)}</td><td>${esc(u.td+' '+u.nd)}</td><td>${esc(u.m)}</td><td>${u.x?'Externo':'Interno'}</td><td><button data-a="del" data-i="${i}">Quitar</button></td></tr>`).join('')):'<p>Aún no hay usuarios. Completa los datos y agrega el primero.</p>'}`,
+()=>`<h2>Asigna un rol a cada usuario</h2><p>Si el rol no existe, créalo aquí.</p><div class="g"><label>Nuevo rol<input id="r" placeholder="Ej. Administrador"></label></div><button data-a="role">Crear rol</button>${table(['Usuario','Rol'],S.users.map((u,i)=>`<tr><td>${esc(u.n)}</td><td><select aria-label="Rol" data-u="rol" data-i="${i}">${opts(S.roles,u.rol,'Seleccionar rol')}</select></td></tr>`).join(''))}`,
+()=>`<h2>Arma el flujo</h2><p>Usa un flujo creado o define quién firma y quién valida. Máximo 4 firmantes.</p>${S.nuevo?`<h2>Nuevo flujo</h2><div class="g">${field('fname','Nombre del flujo')}</div><p>Elige abajo quién firma y quién valida, y guarda el flujo.</p><p><button class="p" data-a="savef">Guardar flujo</button> <button data-a="cancelf">Cancelar</button></p>`:`<div class="g"><label>Flujo<select id="fl">${opts(Object.keys(FLOWS),S.flujo,'Flujo personalizado')}</select></label></div><p><button data-a="newf">+ Crear flujo</button></p>`}<label><input type="checkbox" id="par" ${S.paralelo?'checked':''}>Firma en paralelo</label><p>${signers().length}/4 firmantes</p>${table(['Orden','Usuario','Rol','Participa como','Tipo de firma',''],S.users.map((u,i)=>`<tr><td>${S.paralelo?'-':i+1}</td><td>${esc(u.n)}</td><td>${esc(u.rol)}</td><td><select aria-label="Participación" data-u="tipo" data-i="${i}">${opts(['Firmante','Validador'],u.tipo,'No participa')}</select></td><td>${u.tipo==='Firmante'?`<select aria-label="Tipo de firma" data-u="firma" data-i="${i}">${opts(['Digital','Electrónica'],u.firma)}</select>`:'-'}</td><td><button data-a="up" data-i="${i}" ${i?'':'disabled'}>Subir</button></td></tr>`).join(''))}`,
+()=>`<h2>${S.sent?'Documento enviado (simulación)':'Revisa antes de enviar'}</h2><p>${esc(S.titulo)}: ${esc(S.asunto)}. Expira en ${S.dias} días. Firma ${S.paralelo?'en paralelo':'en orden'}.</p><p>Archivos: ${S.files.map(esc).join(', ')}</p>${table(['Nombre','Rol','Participación','Firma',''],S.users.map((u,i)=>u.tipo?`<tr><td>${esc(u.n)}${u.x?' (externo)':''}</td><td>${esc(u.rol)}</td><td>${u.tipo}</td><td>${u.tipo==='Firmante'?u.firma:'-'}</td><td>${S.sent?'':`<button data-a="out" data-i="${i}">Quitar del flujo</button>`}</td></tr>`:'').join(''))}${S.sent?'':actorPanel()}`];
+function problem(i){
+ if(i===0)return !S.files.length?'Sube al menos un PDF.':!S.titulo.trim()?'Escribe un título para continuar.':!S.asunto.trim()?'Escribe un asunto para continuar.':'';
+ if(i===1)return S.users.length?'':'Agrega al menos un usuario.';
+ if(i===2)return S.users.every(u=>u.rol)?'':'Asigna un rol a todos los usuarios.';
+ if(S.nuevo)return 'Guarda o cancela el nuevo flujo.';
+ const n=signers().length;return !n?'Elige al menos un firmante.':n>4?'Solo se permiten 4 firmantes.':'';
+}
+const firstBad=to=>[...Array(Math.min(to,4)).keys()].map(problem).find(Boolean)||'';
+function status(){const p=S.step<4?problem(S.step):firstBad(4);$('msg').className='';$('msg').textContent=p;$('next').disabled=!!p||S.sent;
+ [...$('nav').children].forEach((b,i)=>b.disabled=S.sent||i>S.max||!!firstBad(i))}
+function render(){
+ $('nav').innerHTML=steps.map((s,i)=>`<button data-go="${i}" ${i===S.step?'aria-current="step"':''}>${i+1} ${s}</button>`).join('');
+ $('view').innerHTML=views[S.step]();$('back').disabled=!S.step||S.sent;$('next').textContent=S.step===4?'Enviar a firmar':'Continuar';status()}
+function fail(t){$('msg').className='e';$('msg').textContent=t}
+function newUser(){const u={n:$('n').value.trim(),td:$('td').value,nd:$('nd').value.trim(),c:$('c').value.trim(),m:$('m').value.trim(),x:$('x').checked,rol:'',tipo:'',firma:'Digital'};
+ if(!u.n||!u.nd||!/^\S+@\S+\.\S+$/.test(u.m)){fail('Completa nombre, documento y un correo válido.');return}
+ if(S.users.some(o=>o.m===u.m)){fail('Ese correo ya fue agregado.');return}return u}
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const i=+b.dataset.i,a=b.dataset.a;
+ if(b.dataset.go)S.step=+b.dataset.go;
+ else if(b.id==='back')S.step--;
+ else if(b.id==='next'){if(S.step===4)S.sent=true;else S.max=Math.max(S.max,++S.step)}
+ else if(a==='delf')S.files.splice(i,1);
+ else if(a==='add'){const u=newUser();if(!u)return;S.users.push(u);S.flujo=''}
+ else if(a==='actor')S.act='';
+ else if(a==='kind')S.act=b.dataset.k;
+ else if(a==='closea')S.act=null;
+ else if(a==='addf'){if(S.act==='Firmante'&&signers().length>=4)return fail('Solo se permiten 4 firmantes.');
+  const ex=$('ex')&&$('ex').value;
+  if(ex)S.users[ex].tipo=S.act;
+  else{const u=newUser();if(!u)return;u.rol=$('nr').value;if(!u.rol)return fail('Elige el rol del actor.');u.tipo=S.act;S.users.push(u)}
+  S.act=null;S.flujo=''}
+ else if(a==='newf'){S.prev=S.users.map(u=>[u,u.tipo]);S.users.forEach(u=>u.tipo='');S.nuevo=true;S.fname='';S.flujo=''}
+ else if(a==='cancelf'){S.prev.forEach(([u,t])=>u.tipo=t);S.nuevo=false}
+ else if(a==='savef'){const n=S.fname.trim(),c=signers().length;
+  if(!n||Object.hasOwn(FLOWS,n))return fail('Escribe un nombre de flujo que no exista.');
+  if(!c||c>4)return fail('El flujo necesita entre 1 y 4 firmantes.');
+  FLOWS[n]=S.users.filter(u=>u.tipo).map(u=>[u.rol,u.tipo]);S.flujo=n;S.nuevo=false}
+ else if(a==='del')S.users.splice(i,1);
+ else if(a==='out')S.users[i].tipo='';
+ else if(a==='up'){[S.users[i-1],S.users[i]]=[S.users[i],S.users[i-1]];S.flujo=''}
+ else if(a==='role'){const r=$('r').value.trim();if(!r||S.roles.includes(r))return fail('Escribe un nombre de rol nuevo.');S.roles.push(r)}
+ render()});
+document.addEventListener('input',e=>{const k=e.target.dataset.s;if(k){S[k]=e.target.value;status()}});
+document.addEventListener('change',e=>{const t=e.target;
+ if(t.id==='f'){const ok=[...t.files].filter(f=>/\.pdf$/i.test(f.name)&&f.size<=10485760);const bad=ok.length<t.files.length||S.files.length+ok.length>5;S.files=S.files.concat(ok.map(f=>f.name)).slice(0,5);render();if(bad)fail('Se omitieron archivos: solo 5 PDF de hasta 10 MB.')}
+ else if(t.id==='par'){S.paralelo=t.checked;render()}
+ else if(t.id==='fl'){S.flujo=t.value;let missing=[];
+  if(S.flujo){S.users.forEach(u=>u.tipo='');const ordered=[];FLOWS[S.flujo].forEach(([r,tipo])=>{const u=S.users.find(u=>u.rol===r&&!u.tipo);if(u){u.tipo=tipo;ordered.push(u)}else missing.push(r)});S.users=ordered.concat(S.users.filter(u=>!u.tipo))}
+  render();if(missing.length)fail('Este flujo necesita usuarios con rol: '+missing.join(', '))}
+ else if(t.dataset.u){S.users[t.dataset.i][t.dataset.u]=t.value;if(t.dataset.u!=='firma')S.flujo='';render()}});
+render();
+</script>
+</body>
+</html>
