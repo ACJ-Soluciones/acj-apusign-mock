@@ -103,6 +103,8 @@ const EMPRESA=[emp('Ana Torres','Gerente General','00000001'),emp('Luis Rojas','
 // límite solo para externos; los internos no tienen tope
 const MAX_EXTERNOS=4;
 const topeExternos=()=>S.slots.filter(externo).length>=MAX_EXTERNOS;
+// firmas que estampan sello en el documento (IdPerú es la biométrica)
+const conSello=s=>s.firma==='Firma Digital'||s.firma==='IdPerú';
 const AREAS=['Administración','Finanzas','Legal','Recursos Humanos'];
 const accion=s=>s.tipo==='Firmante'?'Firmar':'Visar';
 // null si el actor sirve para ese lugar del flujo; si no, el motivo
@@ -115,7 +117,7 @@ const field=(k,l,t='text')=>`<label>${l}<input type="${t}" data-s="${k}" value="
 const signers=()=>S.slots.filter(s=>s.tipo==='Firmante');
 const needsDni=(s,u)=>s.firma==='IdPerú'&&u.td!=='DNI';
 const posLabel=s=>s.pos?`Pág. ${s.pos.page} · ${s.pos.x}%,${s.pos.y}%`:'Sin definir';
-const posCell=(s,i)=>s.u&&s.firma==='Firma Digital'?`<button data-a="pos" data-i="${i}">${s.pos?'Editar':'Definir'} posición</button> <span class="badge">${posLabel(s)}</span>`:'-';
+const posCell=(s,i)=>s.u&&conSello(s)?`<button data-a="pos" data-i="${i}">${s.pos?'Editar':'Definir'} posición</button> <span class="badge">${posLabel(s)}</span>`:'-';
 const userForm=s=>`<div class="g"><label>Nombre completo<input id="n"></label><label>Tipo de doc.<select id="td">${opts([EXTERNOS[s.rol]])}</select></label><label>Nro. documento<input id="nd"></label><label>Celular<input id="c" type="tel"></label><label>Correo<input id="m" type="email"></label></div>`;
 // internos: se eligen del directorio (primero por cargo; un cargo nuevo muestra a todos)
 const enUso=m=>S.slots.some(s=>s.u&&s.u.m===m);
@@ -150,7 +152,7 @@ const views=[
 <div class="firmantes">${table(['Orden','Cargo','Acción','Tipo',''],S.slots.map(flowRow).join('')||'<tr><td colspan="5">El flujo aún no tiene firmantes.</td></tr>')}</div>
 <div class="comments"><label for="com">Comentarios</label><textarea id="com" data-s="comentario">${esc(S.comentario)}</textarea></div>`,
 ()=>`<h2>Actores del flujo</h2><p>Asigna una persona a cada cargo. Los internos se toman de la empresa; de los externos se registran los datos.</p>${table(['Orden','Cargo','Acción','Tipo','Actor',''],S.slots.map((s,i)=>`<tr><td>${S.paralelo?'-':i+1}</td><td>${esc(s.rol)}</td><td>${accion(s)}</td><td>${s.firma||'-'}</td><td>${s.u?`${esc(s.u.n)}${s.u.x?' (externo)':''}<br><span class="badge">${esc(s.u.td+' '+s.u.nd)}</span> ${esc(s.u.m)}`:'Sin asignar'}</td><td>${s.u?`<button data-a="out" data-i="${i}">Quitar actor</button>`:`<button data-a="assign" data-i="${i}">Asignar actor</button>`}</td></tr>`).join(''))}${S.act===null?'':`<h3>Actor para el cargo ${esc(S.slots[S.act].rol)}</h3>${persona(S.slots[S.act])}<p><button class="p" data-a="add">Asignar</button> <button data-a="closea">Cancelar</button></p>`}`,
-()=>`<h2>Documentos plantilla</h2><p>Se usarán cada vez que se invoque este flujo. Hasta 5 archivos PDF de 10 MB cada uno.</p><label>Archivos<input type="file" id="f" accept="application/pdf" multiple></label>${table(['Archivo',''],S.files.map((f,i)=>`<tr><td>${esc(f)}</td><td><button data-a="delf" data-i="${i}">Quitar</button></td></tr>`).join(''))}<div class="g">${field('asunto','Asunto')}${field('detalle','Detalle (opcional)')}<label>Días para expiración<select data-s="dias">${opts(['3','7','15','30'],S.dias)}</select></label></div>${S.files.length&&signers().some(s=>s.firma==='Firma Digital')?`<h3>Posición del sello</h3>${table(['Firmante','Cargo','Posición del sello'],S.slots.map((s,i)=>s.firma==='Firma Digital'?`<tr><td>${s.u?esc(s.u.n):'Sin asignar'}</td><td>${esc(s.rol)}</td><td>${posCell(s,i)}</td></tr>`:'').join(''))}`:''}`,
+()=>`<h2>Documentos plantilla</h2><p>Se usarán cada vez que se invoque este flujo. Hasta 5 archivos PDF de 10 MB cada uno.</p><label>Archivos<input type="file" id="f" accept="application/pdf" multiple></label>${table(['Archivo',''],S.files.map((f,i)=>`<tr><td>${esc(f)}</td><td><button data-a="delf" data-i="${i}">Quitar</button></td></tr>`).join(''))}<div class="g">${field('asunto','Asunto')}${field('detalle','Detalle (opcional)')}<label>Días para expiración<select data-s="dias">${opts(['3','7','15','30'],S.dias)}</select></label></div>${S.files.length&&signers().some(s=>conSello(s))?`<h3>Posición del sello</h3>${table(['Firmante','Cargo','Posición del sello'],S.slots.map((s,i)=>conSello(s)?`<tr><td>${s.u?esc(s.u.n):'Sin asignar'}</td><td>${esc(s.rol)}</td><td>${posCell(s,i)}</td></tr>`:'').join(''))}`:''}`,
 ()=>`<h2>${S.sent?'Flujo guardado (simulación)':'Revisa el flujo antes de guardar'}</h2><p><b>${esc(S.fname)}</b></p><p>Asunto: ${esc(S.asunto)}. Expira en ${S.dias} días. Firma ${S.paralelo?'en paralelo':'en orden'}.${S.slots.some(externo)?' Los externos firman después de los internos.':''}${S.correo?' Se notificará por correo.':''}</p>${S.comentario?`<p>Comentarios: ${esc(S.comentario)}</p>`:''}<p>Plantillas: ${S.files.map(esc).join(', ')}</p>${table(['Orden','Nombre','Cargo','Acción','Tipo','Posición del sello',''],S.slots.map((s,i)=>`<tr><td>${S.paralelo?'-':i+1}</td><td>${s.u?esc(s.u.n)+(s.u.x?' (externo)':''):'Sin asignar'}</td><td>${esc(s.rol)}</td><td>${accion(s)}</td><td>${s.firma||'-'}</td><td>${posCell(s,i)}</td><td>${S.sent?'':`<button data-a="del" data-i="${i}">Quitar del flujo</button>`}</td></tr>`).join(''))}${S.sent||!S.agregar?'':actorPanel()}`];
 function problem(i){
  if(i===0){const n=signers().length;
@@ -158,7 +160,7 @@ function problem(i){
   if(S.slots.some(s=>!s.rol))return 'Elige el cargo de cada firmante.';
   return !n?'Agrega al menos un firmante.':S.slots.filter(externo).length>MAX_EXTERNOS?'Solo se permiten 4 firmantes externos.':signers().some(s=>!s.firma)?'Elige el tipo de firma de cada firmante.':''}
  if(i===1)return !S.slots.every(s=>s.u)?'Asigna un actor a cada cargo.':S.slots.map(s=>reject(s,s.u)).find(Boolean)||'';
- if(i===2)return !S.files.length?'Sube al menos un PDF.':!S.asunto.trim()?'Escribe un asunto para continuar.':signers().some(s=>s.firma==='Firma Digital'&&!s.pos)?'Define la posición del sello de cada firma digital.':'';
+ if(i===2)return !S.files.length?'Sube al menos un PDF.':!S.asunto.trim()?'Escribe un asunto para continuar.':signers().some(s=>conSello(s)&&!s.pos)?'Define la posición del sello de cada firma digital o IdPerú.':'';
  return problem(0)||problem(1)||problem(2);
 }
 const firstBad=to=>[...Array(Math.min(to,3)).keys()].map(problem).find(Boolean)||'';
@@ -183,7 +185,7 @@ function renderModal(){
  <div class="pagebox"><label>Página<select id="mpage">${opts([...Array(PAGES).keys()].map(n=>String(n+1)),String(p.page))}</select></label>
  <div id="pdfpage"><div id="stamp" style="left:${p.x}%;top:${p.y}%">🖋 ${esc(u.n.split(' ')[0])}</div></div></div>
  <p><button class="p" data-a="savepos">Guardar posición</button> <button data-a="closepos">Cancelar</button></p></div>
- <div class="sidebar"><h3>Firmante</h3><p><b>${esc(u.n)}</b></p><p>${esc(u.td)} ${esc(u.nd)}</p><p>${esc(u.m)}</p><p>${esc(u.c)||'Sin celular'}</p><p>Cargo: <span class="badge">${esc(s.rol)}</span></p><p>Tipo de firma: <span class="badge">Firma Digital</span></p><p>Origen: ${u.x?'Externo':'Interno'}</p></div>`;
+ <div class="sidebar"><h3>Firmante</h3><p><b>${esc(u.n)}</b></p><p>${esc(u.td)} ${esc(u.nd)}</p><p>${esc(u.m)}</p><p>${esc(u.c)||'Sin celular'}</p><p>Cargo: <span class="badge">${esc(s.rol)}</span></p><p>Tipo de firma: <span class="badge">${esc(s.firma)}</span></p><p>Origen: ${u.x?'Externo':'Interno'}</p></div>`;
  $('overlay').classList.add('on');
  $('pdfpage').onclick=e=>{const r=$('pdfpage').getBoundingClientRect();S.modalPos.x=Math.round((e.clientX-r.left)/r.width*100);S.modalPos.y=Math.round((e.clientY-r.top)/r.height*100);renderModal()};
  $('mpage').onchange=e=>{S.modalPos.page=+e.target.value};
