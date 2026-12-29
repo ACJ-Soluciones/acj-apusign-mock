@@ -93,7 +93,7 @@ const EXTERNOS={'Externo - DNI':'DNI','Externo - CE':'CE'};
 const cargos=()=>[...ROLES.slice(0,2),...Object.keys(EXTERNOS),...ROLES.slice(2)];
 // tipos de firma por cargo; los internos (sin entrada aquí) admiten todos
 const PERMITIDAS={'Externo - DNI':['Firma Digital','IdPerú'],'Externo - CE':['Firma Digital']};
-const firmas=s=>PERMITIDAS[s.rol]||FIRMAS;
+const firmas=s=>(PERMITIDAS[s.rol]||FIRMAS).filter(f=>s.tipo!=='Ambos'||f!=='OTP'); // al aprobar (con OTP) y firmar, la firma no es otra vez OTP
 // regla del sistema: el externo solo firma, y siempre después de todos los internos
 const externo=s=>Object.hasOwn(EXTERNOS,s.rol);
 const ordenar=()=>{S.slots.forEach(s=>{if(externo(s))s.tipo='Firmante'});S.slots.sort((a,b)=>externo(a)-externo(b))};
@@ -106,7 +106,12 @@ const topeExternos=()=>S.slots.filter(externo).length>=MAX_EXTERNOS;
 // firmas que estampan sello en el documento (IdPerú es la biométrica)
 const conSello=s=>s.firma==='Firma Digital'||s.firma==='IdPerú';
 const AREAS=['Administración','Finanzas','Legal','Recursos Humanos'];
-const accion=s=>s.tipo==='Firmante'?'Firmar':'Visar';
+// acciones: la aprobación siempre es por OTP; un interno puede aprobar y además firmar
+const ACCIONES={Firmante:'Firmar',Validador:'Aprobar',Ambos:'Aprobar y firmar'};
+const KIND={Firmante:'firmante',Validador:'aprobador',Ambos:'aprobador y firmante'};
+const firmaDoc=s=>s.tipo!=='Validador';
+const accion=s=>ACCIONES[s.tipo];
+const tipoTxt=s=>s.tipo==='Validador'?'OTP':(s.firma||'-')+(s.tipo==='Ambos'?' (aprueba con OTP)':'');
 // null si el actor sirve para ese lugar del flujo; si no, el motivo
 const reject=(s,u)=>needsDni(s,u)?'IdPerú solo admite actores con DNI.':externo(s)&&u.td!==EXTERNOS[s.rol]?`Este lugar es para un externo con ${EXTERNOS[s.rol]}.`:null;
 const $=id=>document.getElementById(id);
@@ -114,7 +119,7 @@ const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',
 const opts=(a,v,ph)=>(ph?`<option value="">${ph}</option>`:'')+a.map(o=>`<option ${o===v?'selected':''}>${esc(o)}</option>`).join('');
 const table=(h,rows)=>`<div class="w"><table><tr>${h.map(x=>`<th>${x}</th>`).join('')}</tr>${rows}</table></div>`;
 const field=(k,l,t='text')=>`<label>${l}<input type="${t}" data-s="${k}" value="${esc(S[k])}"></label>`;
-const signers=()=>S.slots.filter(s=>s.tipo==='Firmante');
+const signers=()=>S.slots.filter(firmaDoc);
 const needsDni=(s,u)=>s.firma==='IdPerú'&&u.td!=='DNI';
 const posLabel=s=>s.pos?`Pág. ${s.pos.page} · ${s.pos.x}%,${s.pos.y}%`:'Sin definir';
 const posCell=(s,i)=>s.u&&conSello(s)?`<button data-a="pos" data-i="${i}">${s.pos?'Editar':'Definir'} posición</button> <span class="badge">${posLabel(s)}</span>`:'-';
@@ -128,14 +133,14 @@ const roleInput=()=>`<label>Cargo<select id="r">${opts(cargos().filter(c=>!Objec
 // Panel del resumen: agrega un rol al flujo junto con su actor
 const actorPanel=()=>{
  if(S.act===null)return '<p><button class="p" data-a="actor">+ Agregar Actor</button></p>';
- if(!S.act)return '<h2>¿Qué actor quieres agregar?</h2><p><button data-a="kind" data-k="Firmante">Firmante</button> <button data-a="kind" data-k="Validador">Validador</button> <button data-a="closea">Cancelar</button></p>';
- return `<h2>Agregar ${S.act.toLowerCase()}</h2><div class="g">${roleInput()}${S.act==='Firmante'?`<label>Tipo de firma<select id="nf">${opts(FIRMAS,'','Seleccionar tipo')}</select></label>`:''}</div><div id="persona">${persona({rol:''})}</div><p><button class="p" data-a="addf">Agregar ${S.act.toLowerCase()}</button> <button data-a="closea">Cancelar</button></p>`};
+ if(!S.act)return '<h2>¿Qué actor quieres agregar?</h2><p><button data-a="kind" data-k="Firmante">Firmante</button> <button data-a="kind" data-k="Validador">Aprobador</button> <button data-a="kind" data-k="Ambos">Aprobador y firmante</button> <button data-a="closea">Cancelar</button></p>';
+ return `<h2>Agregar ${KIND[S.act]}</h2><div class="g">${roleInput()}${S.act!=='Validador'?`<label>Tipo de firma<select id="nf">${opts(firmas({rol:'',tipo:S.act}),'','Seleccionar tipo')}</select></label>`:''}</div><div id="persona">${persona({rol:''})}</div><p><button class="p" data-a="addf">Agregar ${KIND[S.act]}</button> <button data-a="closea">Cancelar</button></p>`};
 const sel=(u,i,name,inner,off)=>`<select aria-label="${name}" data-u="${u}" data-i="${i}" ${off?'disabled':''}>${inner}</select>`;
 const pairs=(a,v)=>a.map(([k,t])=>`<option value="${k}" ${k===v?'selected':''}>${t}</option>`).join('');
 const flowRow=(s,i)=>`<tr data-row="${i}"${S.paralelo?'':' class="row"'}><td class="orden">${S.paralelo?'-':`<button class="drag" data-drag="${i}" aria-label="Orden ${i+1}: arrastra o usa las flechas arriba y abajo">⠿ ${i+1}</button>`}</td>
 <td>${sel('rol',i,'Cargo','<option value="">Seleccionar cargo</option>'+cargos().map(c=>`<option value="${esc(c)}" ${c===s.rol?'selected':''} ${topeExternos()&&!externo(s)&&Object.hasOwn(EXTERNOS,c)?'disabled':''}>${esc(c)}</option>`).join('')+'<option value="+">Otro</option>')}</td>
-<td>${sel('tipo',i,'Acción',pairs(externo(s)?[['Firmante','Firmar']]:[['Firmante','Firmar'],['Validador','Visar']],s.tipo),externo(s))}</td>
-<td>${s.tipo==='Firmante'?sel('firma',i,'Tipo',opts(firmas(s),s.firma,'Seleccionar')):'-'}</td>
+<td>${sel('tipo',i,'Acción',pairs(Object.entries(ACCIONES).filter(([k])=>!externo(s)||k==='Firmante'),s.tipo),externo(s))}</td>
+<td>${firmaDoc(s)?sel('firma',i,'Tipo',opts(firmas(s),s.firma,'Seleccionar'))+(s.tipo==='Ambos'?'<span class="badge">Aprueba con OTP</span>':''):'<span class="badge">OTP</span>'}</td>
 <td><button class="x" data-a="del" data-i="${i}" aria-label="Quitar">✕</button></td></tr>`;
 function move(from,to){if(to<0||to>=S.slots.length||from===to)return false;
  if(externo(S.slots[from])!==externo(S.slots[to])){fail('Los externos firman después de todos los internos.');return false}
@@ -151,9 +156,9 @@ const views=[
 <p>${S.paralelo?'Con firma en paralelo no hay orden entre internos; los externos firman después de ellos. Desmárcala para ordenar.':'Para cambiar el orden, arrastra la fila desde la columna Orden. Los externos solo firman, después de todos los internos (máximo 4 externos).'}</p>
 <div class="firmantes">${table(['Orden','Cargo','Acción','Tipo',''],S.slots.map(flowRow).join('')||'<tr><td colspan="5">El flujo aún no tiene firmantes.</td></tr>')}</div>
 <div class="comments"><label for="com">Comentarios</label><textarea id="com" data-s="comentario">${esc(S.comentario)}</textarea></div>`,
-()=>`<h2>Actores del flujo</h2><p>Asigna una persona a cada cargo. Los internos se toman de la empresa; de los externos se registran los datos.</p>${table(['Orden','Cargo','Acción','Tipo','Actor',''],S.slots.map((s,i)=>`<tr><td>${S.paralelo?'-':i+1}</td><td>${esc(s.rol)}</td><td>${accion(s)}</td><td>${s.firma||'-'}</td><td>${s.u?`${esc(s.u.n)}${s.u.x?' (externo)':''}<br><span class="badge">${esc(s.u.td+' '+s.u.nd)}</span> ${esc(s.u.m)}`:'Sin asignar'}</td><td>${s.u?`<button data-a="out" data-i="${i}">Quitar actor</button>`:`<button data-a="assign" data-i="${i}">Asignar actor</button>`}</td></tr>`).join(''))}${S.act===null?'':`<h3>Actor para el cargo ${esc(S.slots[S.act].rol)}</h3>${persona(S.slots[S.act])}<p><button class="p" data-a="add">Asignar</button> <button data-a="closea">Cancelar</button></p>`}`,
+()=>`<h2>Actores del flujo</h2><p>Asigna una persona a cada cargo. Los internos se toman de la empresa; de los externos se registran los datos.</p>${table(['Orden','Cargo','Acción','Tipo','Actor',''],S.slots.map((s,i)=>`<tr><td>${S.paralelo?'-':i+1}</td><td>${esc(s.rol)}</td><td>${accion(s)}</td><td>${tipoTxt(s)}</td><td>${s.u?`${esc(s.u.n)}${s.u.x?' (externo)':''}<br><span class="badge">${esc(s.u.td+' '+s.u.nd)}</span> ${esc(s.u.m)}`:'Sin asignar'}</td><td>${s.u?`<button data-a="out" data-i="${i}">Quitar actor</button>`:`<button data-a="assign" data-i="${i}">Asignar actor</button>`}</td></tr>`).join(''))}${S.act===null?'':`<h3>Actor para el cargo ${esc(S.slots[S.act].rol)}</h3>${persona(S.slots[S.act])}<p><button class="p" data-a="add">Asignar</button> <button data-a="closea">Cancelar</button></p>`}`,
 ()=>`<h2>Documentos plantilla</h2><p>Se usarán cada vez que se invoque este flujo. Hasta 5 archivos PDF de 10 MB cada uno.</p><label>Archivos<input type="file" id="f" accept="application/pdf" multiple></label>${table(['Archivo',''],S.files.map((f,i)=>`<tr><td>${esc(f)}</td><td><button data-a="delf" data-i="${i}">Quitar</button></td></tr>`).join(''))}<div class="g">${field('asunto','Asunto')}${field('detalle','Detalle (opcional)')}<label>Días para expiración<select data-s="dias">${opts(['3','7','15','30'],S.dias)}</select></label></div>${S.files.length&&signers().some(s=>conSello(s))?`<h3>Posición del sello</h3>${table(['Firmante','Cargo','Posición del sello'],S.slots.map((s,i)=>conSello(s)?`<tr><td>${s.u?esc(s.u.n):'Sin asignar'}</td><td>${esc(s.rol)}</td><td>${posCell(s,i)}</td></tr>`:'').join(''))}`:''}`,
-()=>`<h2>${S.sent?'Flujo guardado (simulación)':'Revisa el flujo antes de guardar'}</h2><p><b>${esc(S.fname)}</b></p><p>Asunto: ${esc(S.asunto)}. Expira en ${S.dias} días. Firma ${S.paralelo?'en paralelo':'en orden'}.${S.slots.some(externo)?' Los externos firman después de los internos.':''}${S.correo?' Se notificará por correo.':''}</p>${S.comentario?`<p>Comentarios: ${esc(S.comentario)}</p>`:''}<p>Plantillas: ${S.files.map(esc).join(', ')}</p>${table(['Orden','Nombre','Cargo','Acción','Tipo','Posición del sello',''],S.slots.map((s,i)=>`<tr><td>${S.paralelo?'-':i+1}</td><td>${s.u?esc(s.u.n)+(s.u.x?' (externo)':''):'Sin asignar'}</td><td>${esc(s.rol)}</td><td>${accion(s)}</td><td>${s.firma||'-'}</td><td>${posCell(s,i)}</td><td>${S.sent?'':`<button data-a="del" data-i="${i}">Quitar del flujo</button>`}</td></tr>`).join(''))}${S.sent||!S.agregar?'':actorPanel()}`];
+()=>`<h2>${S.sent?'Flujo guardado (simulación)':'Revisa el flujo antes de guardar'}</h2><p><b>${esc(S.fname)}</b></p><p>Asunto: ${esc(S.asunto)}. Expira en ${S.dias} días. Firma ${S.paralelo?'en paralelo':'en orden'}.${S.slots.some(externo)?' Los externos firman después de los internos.':''}${S.correo?' Se notificará por correo.':''}</p>${S.comentario?`<p>Comentarios: ${esc(S.comentario)}</p>`:''}<p>Plantillas: ${S.files.map(esc).join(', ')}</p>${table(['Orden','Nombre','Cargo','Acción','Tipo','Posición del sello',''],S.slots.map((s,i)=>`<tr><td>${S.paralelo?'-':i+1}</td><td>${s.u?esc(s.u.n)+(s.u.x?' (externo)':''):'Sin asignar'}</td><td>${esc(s.rol)}</td><td>${accion(s)}</td><td>${tipoTxt(s)}</td><td>${posCell(s,i)}</td><td>${S.sent?'':`<button data-a="del" data-i="${i}">Quitar del flujo</button>`}</td></tr>`).join(''))}${S.sent||!S.agregar?'':actorPanel()}`];
 function problem(i){
  if(i===0){const n=signers().length;
   if(!S.fname.trim())return 'Escribe el nombre del flujo.';
@@ -215,10 +220,10 @@ document.addEventListener('click',e=>{
  else if(a==='actor')S.act='';
  else if(a==='kind')S.act=b.dataset.k;
  else if(a==='closea')S.act=null;
- else if(a==='addf'){const firma=S.act==='Firmante'?$('nf').value:'',s=slot($('r').value,S.act,firma);
+ else if(a==='addf'){const firma=S.act!=='Validador'?$('nf').value:'',s=slot($('r').value,S.act,firma);
   if(externo(s)&&topeExternos())return fail('Solo se permiten 4 firmantes externos.');
   if(!s.rol)return fail('Elige el cargo del actor.');
-  if(S.act==='Firmante'&&!firmas(s).includes(firma))return fail('Elige un tipo de firma permitido para el cargo.');
+  if(S.act!=='Validador'&&!firmas(s).includes(firma))return fail('Elige un tipo de firma permitido para el cargo.');
   const u=newUser(s);if(!u)return;if(reject(s,u))return fail(reject(s,u));
   s.u=u;S.slots.push(s);S.act=null}
  render()});
@@ -226,7 +231,7 @@ document.addEventListener('input',e=>{const t=e.target,k=t.dataset.s;
  if(k){S[k]=t.value;status()}});
 document.addEventListener('change',e=>{const t=e.target;
  if(t.id==='f'){const ok=[...t.files].filter(f=>/\.pdf$/i.test(f.name)&&f.size<=10485760);const bad=ok.length<t.files.length||S.files.length+ok.length>5;S.files=S.files.concat(ok.map(f=>f.name)).slice(0,5);render();if(bad)fail('Se omitieron archivos: solo 5 PDF de hasta 10 MB.')}
- else if(t.id==='r'){if($('nf'))$('nf').innerHTML=opts(firmas({rol:t.value}),'','Seleccionar tipo');$('persona').innerHTML=persona({rol:t.value,firma:$('nf')?.value})}
+ else if(t.id==='r'){if($('nf'))$('nf').innerHTML=opts(firmas({rol:t.value,tipo:S.act}),'','Seleccionar tipo');$('persona').innerHTML=persona({rol:t.value,firma:$('nf')?.value})}
  else if(t.dataset.k){S[t.dataset.k]=t.checked;render()}
  else if(t.dataset.u){const i=+t.dataset.i,s=S.slots[i],k=t.dataset.u,v=t.value;
   if(k==='rol'&&Object.hasOwn(EXTERNOS,v)&&!externo(s)&&topeExternos()){render();fail('Solo se permiten 4 firmantes externos.');return}
