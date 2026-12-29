@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>ApuSign: crear documento</title>
-<meta name="claude:search" content="Prototipo de un asistente de cuatro pasos para crear un documento y enviarlo a firmar: documentos, actores y roles, flujo de firma con posición de sello digital, y resumen.">
+<title>ApuSign: crear flujo de firma</title>
+<meta name="claude:search" content="Prototipo de un asistente de cuatro pasos para crear un flujo de firma: definición del flujo, actores, documentos plantilla con posición de sello digital, y resumen.">
 <style>
 :root{--background:#F6F5F7;--surface:#FFFFFF;--surface-muted:#F7F4F6;--border:#E5E1E6;--border-strong:#D9D3D9;--foreground:#1B1A1C;--muted-foreground:#6E6870;--primary:#501649;--primary-hover:#45123F;--accent:#A02B93;--ring:rgb(160 43 147 / 0.25);--err:#c4161c;color-scheme:light}
 :root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
@@ -33,12 +33,8 @@ td select{min-width:140px}
 th{background:var(--surface-muted)}
 footer{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
 #msg{margin-left:auto;color:var(--muted-foreground)}.e{color:var(--err)}
-.split{display:grid;grid-template-columns:1.4fr 1fr;gap:16px;align-items:start}
-.split>div{border:1px solid var(--border);border-radius:10px;padding:14px}
-.split h3{color:var(--accent)}
 .badge{display:inline-block;background:var(--surface-muted);border:1px solid var(--border);border-radius:99px;padding:1px 10px;font-size:12px;color:var(--muted-foreground)}
 :focus-visible{outline:3px solid var(--ring)}
-@media (max-width:760px){.split{grid-template-columns:1fr}}
 /* modal: posición de firma */
 #overlay{position:fixed;inset:0;background:rgb(27 26 28 / .55);display:none;align-items:center;justify-content:center;padding:16px;z-index:50}
 #overlay.on{display:flex}
@@ -50,127 +46,203 @@ footer{display:flex;gap:12px;align-items:center;justify-content:space-between;fl
 #stamp{position:absolute;transform:translate(-50%,-50%);background:var(--accent);color:#fff;font-size:11px;font-weight:600;padding:5px 8px;border-radius:6px;border:2px solid #fff;box-shadow:0 1px 4px rgb(0 0 0/.3);pointer-events:none;white-space:nowrap}
 .sidebar p{margin:4px 0}
 .sidebar b{color:var(--foreground)}
+/* configuración del flujo */
+.flow{max-width:490px}.flow label,.flow p{margin:10px 0 0}
+.duo{display:flex;gap:24px;flex-wrap:wrap}.duo select{width:180px}
+#modal.one{display:block;max-width:420px}
+hr{border:0;border-top:1px solid var(--border-strong);margin:18px 0 14px}
+.check{font-weight:400;margin-bottom:8px}.check input{width:17px;height:17px;margin-right:10px;vertical-align:-3px;accent-color:var(--primary)}
+.bar{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap}
+.firmantes table{border:1px solid var(--border-strong)}
+.firmantes th,.firmantes td{text-align:center;padding:8px 6px;border-right:1px solid var(--border-strong)}
+.firmantes td select{margin:0;min-width:120px;padding:7px}
+.firmantes td:nth-child(2) select{min-width:230px}
+tr.row{cursor:grab;user-select:none}tr.row .orden{touch-action:none;background:var(--surface-muted)}.drag{min-width:56px;min-height:36px}tr.row select,tr.row .x{cursor:pointer}
+.drag{touch-action:none;cursor:grab;user-select:none;font-weight:700;padding:6px 10px}
+tr.dragging{background:var(--surface-muted)}
+.x{border-radius:50%;width:28px;height:28px;padding:0;line-height:1}
+.comments{border:1px solid var(--border-strong);border-radius:8px;overflow:hidden;margin:18px 0 14px}
+.comments label{background:var(--surface-muted);padding:9px 14px}
+.comments textarea{border:0;border-radius:0;margin:0;min-height:90px;padding:14px;resize:vertical}
+.right{text-align:right}
 </style>
 </head>
 <body>
 <header>Apu<span>Sign</span></header>
 <main>
-<h1>Crear documento</h1>
+<h1>Crear flujo de firma</h1>
 <nav id="nav"></nav>
 <section id="view"></section>
 <section><footer><button id="back">Atrás</button><span id="msg" aria-live="polite"></span><button class="p" id="next">Continuar</button></footer></section>
 </main>
 <div id="overlay"><div id="modal"></div></div>
 <script>
-const steps=['Documentos','Actores','Flujo','Resumen'];
+const steps=['Flujo','Actores','Documentos','Resumen'];
 const FIRMAS=['Firma Digital','IdPerú','OTP'];
 const PAGES=3;
-const S={step:0,max:0,files:[],titulo:'',asunto:'',detalle:'',dias:'7',
- users:[],roles:['ADMIN','Gerente','Legal'],
- flujo:'',paralelo:false,nuevo:false,fname:'',prev:[],act:null,
+// slots: roles del flujo, en orden. Cada uno recibe después un actor (u)
+const S={step:0,max:0,files:[],asunto:'',detalle:'',dias:'7',
+ slots:[],paralelo:false,fname:'',act:null,area:'',creador:'',correo:true,agregar:true,comentario:'',
  modal:null,modalPos:null,sent:false};
 // Flujos de ejemplo: reemplazar por los que devuelva tu API
-const FLOWS={'componente':[['ADMIN','Firmante','OTP']],'componente externo':[['Gerente','Firmante','Firma Digital'],['Legal','Validador','']],'componente externo 2':[['Legal','Validador',''],['Gerente','Firmante','IdPerú'],['ADMIN','Firmante','OTP']]};
+const slot=(rol,tipo,firma='')=>({rol,tipo,firma,u:null,pos:null});
+const FLOWS={}; // flujos guardados: reemplazar por tu API
+const ROLES=['Gerente General','Administrador del sistema'];
+// cargos de externos: fijan el tipo de documento del actor
+const EXTERNOS={'Externo - DNI':'DNI','Externo - CE':'CE'};
+const cargos=()=>[...ROLES.slice(0,2),...Object.keys(EXTERNOS),...ROLES.slice(2)];
+// tipos de firma por cargo; los internos (sin entrada aquí) admiten todos
+const PERMITIDAS={'Externo - DNI':['Firma Digital','IdPerú'],'Externo - CE':['Firma Digital']};
+const firmas=s=>PERMITIDAS[s.rol]||FIRMAS;
+// regla del sistema: el externo solo firma, y siempre después de todos los internos
+const externo=s=>Object.hasOwn(EXTERNOS,s.rol);
+const ordenar=()=>{S.slots.forEach(s=>{if(externo(s))s.tipo='Firmante'});S.slots.sort((a,b)=>externo(a)-externo(b))};
+// directorio de la empresa (datos ficticios): reemplazar por tu API
+const emp=(n,cargo,nd,td='DNI')=>({n,cargo,td,nd,c:'',m:n.toLowerCase().replace(' ','.')+'@empresa.example'});
+const EMPRESA=[emp('Ana Torres','Gerente General','00000001'),emp('Luis Rojas','Administrador del sistema','00000002'),emp('Marta Silva','Administrador del sistema','000000003','CE'),emp('Pedro Salas','Analista','00000004')];
+// límite solo para externos; los internos no tienen tope
+const MAX_EXTERNOS=4;
+const topeExternos=()=>S.slots.filter(externo).length>=MAX_EXTERNOS;
+const AREAS=['Administración','Finanzas','Legal','Recursos Humanos'];
+const accion=s=>s.tipo==='Firmante'?'Firmar':'Visar';
+// null si el actor sirve para ese lugar del flujo; si no, el motivo
+const reject=(s,u)=>needsDni(s,u)?'IdPerú solo admite actores con DNI.':externo(s)&&u.td!==EXTERNOS[s.rol]?`Este lugar es para un externo con ${EXTERNOS[s.rol]}.`:null;
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const opts=(a,v,ph)=>(ph?`<option value="">${ph}</option>`:'')+a.map(o=>`<option ${o===v?'selected':''}>${esc(o)}</option>`).join('');
 const table=(h,rows)=>`<div class="w"><table><tr>${h.map(x=>`<th>${x}</th>`).join('')}</tr>${rows}</table></div>`;
 const field=(k,l,t='text')=>`<label>${l}<input type="${t}" data-s="${k}" value="${esc(S[k])}"></label>`;
-const signers=()=>S.users.filter(u=>u.tipo==='Firmante');
-const firmaOpts=u=>FIRMAS.filter(f=>f!=='IdPerú'||u.td==='DNI');
-const posLabel=u=>u.pos?`Pág. ${u.pos.page} · ${u.pos.x}%,${u.pos.y}%`:'Sin definir';
-const userForm=()=>`<div class="g"><label>Nombre completo<input id="n"></label><label>Tipo de doc.<select id="td">${opts(['DNI','CE'])}</select></label><label>Nro. documento<input id="nd"></label><label>Celular<input id="c" type="tel"></label><label>Correo<input id="m" type="email"></label></div><label><input type="checkbox" id="x">Es externo a la empresa</label>`;
+const signers=()=>S.slots.filter(s=>s.tipo==='Firmante');
+const needsDni=(s,u)=>s.firma==='IdPerú'&&u.td!=='DNI';
+const posLabel=s=>s.pos?`Pág. ${s.pos.page} · ${s.pos.x}%,${s.pos.y}%`:'Sin definir';
+const posCell=(s,i)=>s.u&&s.firma==='Firma Digital'?`<button data-a="pos" data-i="${i}">${s.pos?'Editar':'Definir'} posición</button> <span class="badge">${posLabel(s)}</span>`:'-';
+const userForm=s=>`<div class="g"><label>Nombre completo<input id="n"></label><label>Tipo de doc.<select id="td">${opts([EXTERNOS[s.rol]])}</select></label><label>Nro. documento<input id="nd"></label><label>Celular<input id="c" type="tel"></label><label>Correo<input id="m" type="email"></label></div>`;
+// internos: se eligen del directorio (primero por cargo; un cargo nuevo muestra a todos)
+const enUso=m=>S.slots.some(s=>s.u&&s.u.m===m);
+const empOpts=s=>{const delCargo=EMPRESA.some(e=>e.cargo===s.rol);return EMPRESA.map((e,i)=>(!delCargo||e.cargo===s.rol)&&!enUso(e.m)&&!reject(s,e)?`<option value="${i}">${esc(e.n)} · ${e.td} ${e.nd} · ${esc(e.cargo)}</option>`:'').join('')};
+const persona=s=>{if(!s.rol)return '<p>Elige primero el cargo.</p>';if(externo(s))return userForm(s);
+ const o=empOpts(s);return o?`<div class="g"><label>Persona de la empresa<select id="emp"><option value="">Seleccionar persona</option>${o}</select></label></div>`:'<p>No hay personas disponibles para este cargo.</p>'};
+const roleInput=()=>`<label>Cargo<select id="r">${opts(cargos().filter(c=>!Object.hasOwn(EXTERNOS,c)||(S.act==='Firmante'&&!topeExternos())),'','Seleccionar cargo')}</select></label>`;
+// Panel del resumen: agrega un rol al flujo junto con su actor
 const actorPanel=()=>{
  if(S.act===null)return '<p><button class="p" data-a="actor">+ Agregar Actor</button></p>';
  if(!S.act)return '<h2>¿Qué actor quieres agregar?</h2><p><button data-a="kind" data-k="Firmante">Firmante</button> <button data-a="kind" data-k="Validador">Validador</button> <button data-a="closea">Cancelar</button></p>';
- const free=S.users.map((u,i)=>u.tipo?'':`<option value="${i}">${esc(u.n)} (${esc(u.rol)})</option>`).join('');
- return `<h2>Agregar ${S.act.toLowerCase()}</h2>${free?`<div class="g"><label>Usuario ya registrado<select id="ex"><option value="">Registrar uno nuevo</option>${free}</select></label></div>`:''}<p>Para un usuario nuevo, completa sus datos.</p>${userForm()}<div class="g"><label>Rol<select id="nr">${opts(S.roles,'','Seleccionar rol')}</select></label></div><p><button class="p" data-a="addf">Agregar ${S.act.toLowerCase()}</button> <button data-a="closea">Cancelar</button></p>`};
+ return `<h2>Agregar ${S.act.toLowerCase()}</h2><div class="g">${roleInput()}${S.act==='Firmante'?`<label>Tipo de firma<select id="nf">${opts(FIRMAS,'','Seleccionar tipo')}</select></label>`:''}</div><div id="persona">${persona({rol:''})}</div><p><button class="p" data-a="addf">Agregar ${S.act.toLowerCase()}</button> <button data-a="closea">Cancelar</button></p>`};
+const sel=(u,i,name,inner,off)=>`<select aria-label="${name}" data-u="${u}" data-i="${i}" ${off?'disabled':''}>${inner}</select>`;
+const pairs=(a,v)=>a.map(([k,t])=>`<option value="${k}" ${k===v?'selected':''}>${t}</option>`).join('');
+const flowRow=(s,i)=>`<tr data-row="${i}"${S.paralelo?'':' class="row"'}><td class="orden">${S.paralelo?'-':`<button class="drag" data-drag="${i}" aria-label="Orden ${i+1}: arrastra o usa las flechas arriba y abajo">⠿ ${i+1}</button>`}</td>
+<td>${sel('rol',i,'Cargo','<option value="">Seleccionar cargo</option>'+cargos().map(c=>`<option value="${esc(c)}" ${c===s.rol?'selected':''} ${topeExternos()&&!externo(s)&&Object.hasOwn(EXTERNOS,c)?'disabled':''}>${esc(c)}</option>`).join('')+'<option value="+">Otro</option>')}</td>
+<td>${sel('tipo',i,'Acción',pairs(externo(s)?[['Firmante','Firmar']]:[['Firmante','Firmar'],['Validador','Visar']],s.tipo),externo(s))}</td>
+<td>${s.tipo==='Firmante'?sel('firma',i,'Tipo',opts(firmas(s),s.firma,'Seleccionar')):'-'}</td>
+<td><button class="x" data-a="del" data-i="${i}" aria-label="Quitar">✕</button></td></tr>`;
+function move(from,to){if(to<0||to>=S.slots.length||from===to)return false;
+ if(externo(S.slots[from])!==externo(S.slots[to])){fail('Los externos firman después de todos los internos.');return false}
+ const[s]=S.slots.splice(from,1);S.slots.splice(to,0,s);render();return true}
 const views=[
-()=>`<h2>Sube tus documentos</h2><p>Hasta 5 archivos PDF de 10 MB cada uno.</p><label>Archivos<input type="file" id="f" accept="application/pdf" multiple></label>${table(['Archivo',''],S.files.map((f,i)=>`<tr><td>${esc(f)}</td><td><button data-a="delf" data-i="${i}">Quitar</button></td></tr>`).join(''))}<div class="g">${field('titulo','Título')}${field('asunto','Asunto')}${field('detalle','Detalle (opcional)')}<label>Días para expiración<select data-s="dias">${opts(['3','7','15','30'],S.dias)}</select></label></div>`,
-()=>`<h2>Actores</h2><p>Registra a los participantes y define los roles de la empresa.</p>
-<div class="split">
-<div><h3>Actores</h3><p>Agrega a las personas que participarán en el flujo.</p>${userForm()}<p><button data-a="add">Agregar usuario</button></p>${S.users.length?table(['Nombre','Documento','Correo','Origen','Rol',''],S.users.map((u,i)=>`<tr><td>${esc(u.n)}</td><td>${esc(u.td+' '+u.nd)}</td><td>${esc(u.m)}</td><td>${u.x?'Externo':'Interno'}</td><td><select aria-label="Rol" data-u="rol" data-i="${i}">${opts(S.roles,u.rol,'Seleccionar rol')}</select></td><td><button data-a="del" data-i="${i}">Quitar</button></td></tr>`).join('')):'<p>Aún no hay usuarios. Completa los datos y agrega el primero.</p>'}</div>
-<div><h3>Roles</h3><p>Crea los roles de la empresa y asígnalos a la izquierda.</p><div class="g"><label>Nuevo rol<input id="r" placeholder="Ej. Administrador"></label></div><p><button data-a="role">Crear rol</button></p>${table(['Rol','Usuarios'],S.roles.map(r=>`<tr><td>${esc(r)}</td><td><span class="badge">${S.users.filter(u=>u.rol===r).length}</span></td></tr>`).join(''))}</div>
-</div>`,
-()=>`<h2>Arma el flujo</h2><p>Usa un flujo creado o define quién firma y quién valida. Máximo 4 firmantes.</p>${S.nuevo?`<h2>Nuevo flujo</h2><div class="g">${field('fname','Nombre del flujo')}</div><p>Elige abajo quién firma y quién valida, y guarda el flujo.</p><p><button class="p" data-a="savef">Guardar flujo</button> <button data-a="cancelf">Cancelar</button></p>`:`<div class="g"><label>Flujo<select id="fl">${opts(Object.keys(FLOWS),S.flujo,'Flujo personalizado')}</select></label></div><p><button data-a="newf">+ Crear flujo</button></p>`}<label><input type="checkbox" id="par" ${S.paralelo?'checked':''}>Firma en paralelo</label><p>${signers().length}/4 firmantes</p>${table(['Orden','Usuario','Rol','Participa como','Tipo de firma','Posición del sello',''],S.users.map((u,i)=>`<tr><td>${S.paralelo?'-':i+1}</td><td>${esc(u.n)}</td><td>${esc(u.rol)}</td><td><select aria-label="Participación" data-u="tipo" data-i="${i}">${opts(['Firmante','Validador'],u.tipo,'No participa')}</select></td><td>${u.tipo==='Firmante'?`<select aria-label="Tipo de firma" data-u="firma" data-i="${i}">${opts(firmaOpts(u),u.firma,'Seleccionar tipo')}</select>`:'-'}</td><td>${u.tipo==='Firmante'&&u.firma==='Firma Digital'?`<button data-a="pos" data-i="${i}">${u.pos?'Editar':'Definir'} posición</button> <span class="badge">${posLabel(u)}</span>`:'-'}</td><td><button data-a="up" data-i="${i}" ${i?'':'disabled'}>Subir</button></td></tr>`).join(''))}`,
-()=>`<h2>${S.sent?'Documento enviado (simulación)':'Revisa antes de enviar'}</h2><p>${esc(S.titulo)}: ${esc(S.asunto)}. Expira en ${S.dias} días. Firma ${S.paralelo?'en paralelo':'en orden'}.</p><p>Archivos: ${S.files.map(esc).join(', ')}</p>${table(['Nombre','Rol','Participación','Firma','Posición del sello',''],S.users.map((u,i)=>u.tipo?`<tr><td>${esc(u.n)}${u.x?' (externo)':''}</td><td>${esc(u.rol)}</td><td>${u.tipo}</td><td>${u.tipo==='Firmante'?u.firma||'Sin elegir':'-'}</td><td>${u.tipo==='Firmante'&&u.firma==='Firma Digital'?`<button data-a="pos" data-i="${i}">${u.pos?'Editar':'Definir'} posición</button> <span class="badge">${posLabel(u)}</span>`:'-'}</td><td>${S.sent?'':`<button data-a="out" data-i="${i}">Quitar del flujo</button>`}</td></tr>`:'').join(''))}${S.sent?'':actorPanel()}`];
+()=>`<div class="flow"><h2>Nombre del flujo de firma</h2><input aria-label="Nombre del flujo de firma" data-s="fname" value="${esc(S.fname)}" placeholder="Ej. Contrato de trabajo"></div>
+<h3>Rol creador</h3><div class="duo"><select aria-label="Área del creador" data-s="area">${opts(AREAS,S.area,'Seleccionar')}</select><select aria-label="Rol del creador" data-s="creador">${opts(ROLES,S.creador,'Seleccionar')}</select></div>
+<hr><h2>Configure a los firmantes</h2><div class="bar"><div>
+<label class="check"><input type="checkbox" data-k="correo" ${S.correo?'checked':''}>Notificaciones por correo</label>
+<label class="check"><input type="checkbox" data-k="agregar" ${S.agregar?'checked':''}>Permitir agregar firmantes</label>
+<label class="check"><input type="checkbox" data-k="paralelo" ${S.paralelo?'checked':''}>Firma en paralelo</label></div>
+<div class="right"><button class="p" data-a="role">Agregar Firmante</button></div></div>
+<p>${S.paralelo?'Con firma en paralelo no hay orden entre internos; los externos firman después de ellos. Desmárcala para ordenar.':'Para cambiar el orden, arrastra la fila desde la columna Orden. Los externos solo firman, después de todos los internos (máximo 4 externos).'}</p>
+<div class="firmantes">${table(['Orden','Cargo','Acción','Tipo',''],S.slots.map(flowRow).join('')||'<tr><td colspan="5">El flujo aún no tiene firmantes.</td></tr>')}</div>
+<div class="comments"><label for="com">Comentarios</label><textarea id="com" data-s="comentario">${esc(S.comentario)}</textarea></div>`,
+()=>`<h2>Actores del flujo</h2><p>Asigna una persona a cada cargo. Los internos se toman de la empresa; de los externos se registran los datos.</p>${table(['Orden','Cargo','Acción','Tipo','Actor',''],S.slots.map((s,i)=>`<tr><td>${S.paralelo?'-':i+1}</td><td>${esc(s.rol)}</td><td>${accion(s)}</td><td>${s.firma||'-'}</td><td>${s.u?`${esc(s.u.n)}${s.u.x?' (externo)':''}<br><span class="badge">${esc(s.u.td+' '+s.u.nd)}</span> ${esc(s.u.m)}`:'Sin asignar'}</td><td>${s.u?`<button data-a="out" data-i="${i}">Quitar actor</button>`:`<button data-a="assign" data-i="${i}">Asignar actor</button>`}</td></tr>`).join(''))}${S.act===null?'':`<h3>Actor para el cargo ${esc(S.slots[S.act].rol)}</h3>${persona(S.slots[S.act])}<p><button class="p" data-a="add">Asignar</button> <button data-a="closea">Cancelar</button></p>`}`,
+()=>`<h2>Documentos plantilla</h2><p>Se usarán cada vez que se invoque este flujo. Hasta 5 archivos PDF de 10 MB cada uno.</p><label>Archivos<input type="file" id="f" accept="application/pdf" multiple></label>${table(['Archivo',''],S.files.map((f,i)=>`<tr><td>${esc(f)}</td><td><button data-a="delf" data-i="${i}">Quitar</button></td></tr>`).join(''))}<div class="g">${field('asunto','Asunto')}${field('detalle','Detalle (opcional)')}<label>Días para expiración<select data-s="dias">${opts(['3','7','15','30'],S.dias)}</select></label></div>${S.files.length&&signers().some(s=>s.firma==='Firma Digital')?`<h3>Posición del sello</h3>${table(['Firmante','Cargo','Posición del sello'],S.slots.map((s,i)=>s.firma==='Firma Digital'?`<tr><td>${s.u?esc(s.u.n):'Sin asignar'}</td><td>${esc(s.rol)}</td><td>${posCell(s,i)}</td></tr>`:'').join(''))}`:''}`,
+()=>`<h2>${S.sent?'Flujo guardado (simulación)':'Revisa el flujo antes de guardar'}</h2><p><b>${esc(S.fname)}</b></p><p>Asunto: ${esc(S.asunto)}. Expira en ${S.dias} días. Firma ${S.paralelo?'en paralelo':'en orden'}.${S.slots.some(externo)?' Los externos firman después de los internos.':''}${S.correo?' Se notificará por correo.':''}</p>${S.comentario?`<p>Comentarios: ${esc(S.comentario)}</p>`:''}<p>Plantillas: ${S.files.map(esc).join(', ')}</p>${table(['Orden','Nombre','Cargo','Acción','Tipo','Posición del sello',''],S.slots.map((s,i)=>`<tr><td>${S.paralelo?'-':i+1}</td><td>${s.u?esc(s.u.n)+(s.u.x?' (externo)':''):'Sin asignar'}</td><td>${esc(s.rol)}</td><td>${accion(s)}</td><td>${s.firma||'-'}</td><td>${posCell(s,i)}</td><td>${S.sent?'':`<button data-a="del" data-i="${i}">Quitar del flujo</button>`}</td></tr>`).join(''))}${S.sent||!S.agregar?'':actorPanel()}`];
 function problem(i){
- if(i===0)return !S.files.length?'Sube al menos un PDF.':!S.titulo.trim()?'Escribe un título para continuar.':!S.asunto.trim()?'Escribe un asunto para continuar.':'';
- if(i===1)return !S.users.length?'Agrega al menos un usuario.':!S.users.every(u=>u.rol)?'Asigna un rol a todos los usuarios.':'';
- if(i===2){if(S.nuevo)return 'Guarda o cancela el nuevo flujo.';
-  const n=signers().length;if(!n)return 'Elige al menos un firmante.';if(n>4)return 'Solo se permiten 4 firmantes.';
-  if(signers().some(u=>!u.firma))return 'Elige el tipo de firma de cada firmante.';
-  if(signers().some(u=>u.firma==='Firma Digital'&&!u.pos))return 'Define la posición del sello de cada firma digital.';
-  return ''}
- return '';
+ if(i===0){const n=signers().length;
+  if(!S.fname.trim())return 'Escribe el nombre del flujo.';
+  if(S.slots.some(s=>!s.rol))return 'Elige el cargo de cada firmante.';
+  return !n?'Agrega al menos un firmante.':S.slots.filter(externo).length>MAX_EXTERNOS?'Solo se permiten 4 firmantes externos.':signers().some(s=>!s.firma)?'Elige el tipo de firma de cada firmante.':''}
+ if(i===1)return !S.slots.every(s=>s.u)?'Asigna un actor a cada cargo.':S.slots.map(s=>reject(s,s.u)).find(Boolean)||'';
+ if(i===2)return !S.files.length?'Sube al menos un PDF.':!S.asunto.trim()?'Escribe un asunto para continuar.':signers().some(s=>s.firma==='Firma Digital'&&!s.pos)?'Define la posición del sello de cada firma digital.':'';
+ return problem(0)||problem(1)||problem(2);
 }
 const firstBad=to=>[...Array(Math.min(to,3)).keys()].map(problem).find(Boolean)||'';
 function status(){const p=problem(S.step);$('msg').className='';$('msg').textContent=p;$('next').disabled=!!p||S.sent;
  [...$('nav').children].forEach((b,i)=>b.disabled=S.sent||i>S.max||!!firstBad(i))}
 function render(){
+ ordenar();
  $('nav').innerHTML=steps.map((s,i)=>`<button data-go="${i}" ${i===S.step?'aria-current="step"':''}>${i+1} ${s}</button>`).join('');
- $('view').innerHTML=views[S.step]();$('back').disabled=!S.step||S.sent;$('next').textContent=S.step===3?'Enviar a firmar':'Continuar';status()}
+ $('view').innerHTML=views[S.step]();$('back').disabled=!S.step||S.sent;$('next').textContent=S.step===3?'Guardar flujo':'Continuar';status()}
 function fail(t){$('msg').className='e';$('msg').textContent=t}
-function newUser(){const u={n:$('n').value.trim(),td:$('td').value,nd:$('nd').value.trim(),c:$('c').value.trim(),m:$('m').value.trim(),x:$('x').checked,rol:'',tipo:'',firma:'',pos:null};
+function newUser(s){
+ if(!externo(s)){const v=$('emp')?.value,e=v?EMPRESA[v]:null;
+  if(!e||enUso(e.m)){fail('Elige una persona de la empresa.');return}
+  return {n:e.n,td:e.td,nd:e.nd,c:e.c,m:e.m,x:false}}const u={n:$('n').value.trim(),td:$('td').value,nd:$('nd').value.trim(),c:$('c').value.trim(),m:$('m').value.trim(),x:externo(s)};
  if(!u.n||!u.nd||!/^\S+@\S+\.\S+$/.test(u.m)){fail('Completa nombre, documento y un correo válido.');return}
- if(S.users.some(o=>o.m===u.m)){fail('Ese correo ya fue agregado.');return}return u}
-function openModal(i){S.modal=i;const u=S.users[i];S.modalPos=u.pos?{...u.pos}:{page:1,x:50,y:50};renderModal()}
+ if(S.slots.some(s=>s.u&&s.u.m===u.m)){fail('Ese correo ya fue agregado.');return}return u}
+function openModal(i){S.modal=i;$('modal').className='';const s=S.slots[i];S.modalPos=s.pos?{...s.pos}:{page:1,x:50,y:50};renderModal()}
 function renderModal(){
- const u=S.users[S.modal],p=S.modalPos;
+ const s=S.slots[S.modal],u=s.u,p=S.modalPos;
  $('modal').innerHTML=`
  <div><h2>Ubica el sello de firma</h2><p>Haz clic en el documento donde debe ir el sello de ${esc(u.n)}.</p>
  <div class="pagebox"><label>Página<select id="mpage">${opts([...Array(PAGES).keys()].map(n=>String(n+1)),String(p.page))}</select></label>
  <div id="pdfpage"><div id="stamp" style="left:${p.x}%;top:${p.y}%">🖋 ${esc(u.n.split(' ')[0])}</div></div></div>
  <p><button class="p" data-a="savepos">Guardar posición</button> <button data-a="closepos">Cancelar</button></p></div>
- <div class="sidebar"><h3>Firmante</h3><p><b>${esc(u.n)}</b></p><p>${esc(u.td)} ${esc(u.nd)}</p><p>${esc(u.m)}</p><p>${esc(u.c)||'Sin celular'}</p><p>Rol: <span class="badge">${esc(u.rol)}</span></p><p>Tipo de firma: <span class="badge">Firma Digital</span></p><p>Origen: ${u.x?'Externo':'Interno'}</p></div>`;
+ <div class="sidebar"><h3>Firmante</h3><p><b>${esc(u.n)}</b></p><p>${esc(u.td)} ${esc(u.nd)}</p><p>${esc(u.m)}</p><p>${esc(u.c)||'Sin celular'}</p><p>Cargo: <span class="badge">${esc(s.rol)}</span></p><p>Tipo de firma: <span class="badge">Firma Digital</span></p><p>Origen: ${u.x?'Externo':'Interno'}</p></div>`;
  $('overlay').classList.add('on');
  $('pdfpage').onclick=e=>{const r=$('pdfpage').getBoundingClientRect();S.modalPos.x=Math.round((e.clientX-r.left)/r.width*100);S.modalPos.y=Math.round((e.clientY-r.top)/r.height*100);renderModal()};
  $('mpage').onchange=e=>{S.modalPos.page=+e.target.value};
 }
+function openRole(i){S.modal=i;$('modal').className='one';
+ $('modal').innerHTML=`<h2>Agregar cargo</h2><p>Se añadirá a la lista de cargos del flujo.</p><label>Nombre del cargo<input id="nc" maxlength="60" placeholder="Ej. Jefe de Recursos Humanos"></label><p id="ncerr" class="e" aria-live="polite"></p><p><button class="p" data-a="saverole">Agregar</button> <button data-a="closepos">Cancelar</button></p>`;
+ $('overlay').classList.add('on');$('nc').focus?.()}
 function closeModal(){S.modal=null;$('overlay').classList.remove('on');render()}
 document.addEventListener('click',e=>{
  if(e.target===$('overlay')){closeModal();return}
  const b=e.target.closest('button');if(!b)return;const i=+b.dataset.i,a=b.dataset.a;
- if(a==='savepos'){S.users[S.modal].pos={...S.modalPos};closeModal();return}
+ if(a==='savepos'){S.slots[S.modal].pos={...S.modalPos};closeModal();return}
  if(a==='closepos'){closeModal();return}
+ if(a==='saverole'){const n=$('nc').value.trim();
+  if(!n||n==='+'||cargos().some(c=>c.toLowerCase()===n.toLowerCase())){$('ncerr').textContent='Escribe un cargo que no exista.';return}
+  ROLES.push(n);const s=S.slots[S.modal];s.rol=n;s.u=s.pos=null;closeModal();return}
  if(a==='pos'){openModal(i);return}
- if(b.dataset.go)S.step=+b.dataset.go;
- else if(b.id==='back')S.step--;
- else if(b.id==='next'){if(S.step===3)S.sent=true;else S.max=Math.max(S.max,++S.step)}
+ if(b.dataset.go){S.step=+b.dataset.go;S.act=null}
+ else if(b.id==='back'){S.step--;S.act=null}
+ else if(b.id==='next'){S.act=null;if(S.step===3){S.sent=true;FLOWS[S.fname.trim()]={slots:S.slots,files:S.files,asunto:S.asunto,detalle:S.detalle,dias:S.dias,area:S.area,creador:S.creador,correo:S.correo,agregar:S.agregar,paralelo:S.paralelo,comentario:S.comentario}}else S.max=Math.max(S.max,++S.step)}
  else if(a==='delf')S.files.splice(i,1);
- else if(a==='add'){const u=newUser();if(!u)return;S.users.push(u);S.flujo=''}
- else if(a==='del')S.users.splice(i,1);
- else if(a==='role'){const r=$('r').value.trim();if(!r||S.roles.includes(r))return fail('Escribe un nombre de rol nuevo.');S.roles.push(r)}
- else if(a==='out')S.users[i].tipo='';
- else if(a==='up'){[S.users[i-1],S.users[i]]=[S.users[i],S.users[i-1]];S.flujo=''}
+ else if(a==='role'){S.slots.push(slot('','Firmante'))}
+ else if(a==='del'){S.slots.splice(i,1)}
+ else if(a==='assign'){S.act=i;render();return}
+ else if(a==='add'){const s=S.slots[S.act],u=newUser(s);if(!u)return;if(reject(s,u))return fail(reject(s,u));s.u=u;S.act=null}
+ else if(a==='out'){S.slots[i].u=null;S.slots[i].pos=null}
  else if(a==='actor')S.act='';
  else if(a==='kind')S.act=b.dataset.k;
  else if(a==='closea')S.act=null;
- else if(a==='addf'){if(S.act==='Firmante'&&signers().length>=4)return fail('Solo se permiten 4 firmantes.');
-  const ex=$('ex')&&$('ex').value;
-  if(ex)S.users[ex].tipo=S.act;
-  else{const u=newUser();if(!u)return;u.rol=$('nr').value;if(!u.rol)return fail('Elige el rol del actor.');u.tipo=S.act;S.users.push(u)}
-  S.act=null;S.flujo=''}
- else if(a==='newf'){S.prev=S.users.map(u=>[u,u.tipo,u.firma,u.pos]);S.users.forEach(u=>{u.tipo='';u.firma='';u.pos=null});S.nuevo=true;S.fname='';S.flujo=''}
- else if(a==='cancelf'){S.prev.forEach(([u,t,f,p])=>{u.tipo=t;u.firma=f;u.pos=p});S.nuevo=false}
- else if(a==='savef'){const n=S.fname.trim(),c=signers().length;
-  if(!n||Object.hasOwn(FLOWS,n))return fail('Escribe un nombre de flujo que no exista.');
-  if(!c||c>4)return fail('El flujo necesita entre 1 y 4 firmantes.');
-  if(signers().some(u=>!u.firma))return fail('Elige el tipo de firma de cada firmante.');
-  FLOWS[n]=S.users.filter(u=>u.tipo).map(u=>[u.rol,u.tipo,u.tipo==='Firmante'?u.firma:'']);S.flujo=n;S.nuevo=false}
+ else if(a==='addf'){const firma=S.act==='Firmante'?$('nf').value:'',s=slot($('r').value,S.act,firma);
+  if(externo(s)&&topeExternos())return fail('Solo se permiten 4 firmantes externos.');
+  if(!s.rol)return fail('Elige el cargo del actor.');
+  if(S.act==='Firmante'&&!firmas(s).includes(firma))return fail('Elige un tipo de firma permitido para el cargo.');
+  const u=newUser(s);if(!u)return;if(reject(s,u))return fail(reject(s,u));
+  s.u=u;S.slots.push(s);S.act=null}
  render()});
-document.addEventListener('input',e=>{const k=e.target.dataset.s;if(k){S[k]=e.target.value;status()}});
+document.addEventListener('input',e=>{const t=e.target,k=t.dataset.s;
+ if(k){S[k]=t.value;status()}});
 document.addEventListener('change',e=>{const t=e.target;
  if(t.id==='f'){const ok=[...t.files].filter(f=>/\.pdf$/i.test(f.name)&&f.size<=10485760);const bad=ok.length<t.files.length||S.files.length+ok.length>5;S.files=S.files.concat(ok.map(f=>f.name)).slice(0,5);render();if(bad)fail('Se omitieron archivos: solo 5 PDF de hasta 10 MB.')}
- else if(t.id==='par'){S.paralelo=t.checked;render()}
- else if(t.id==='fl'){S.flujo=t.value;let missing=[];
-  if(S.flujo){S.users.forEach(u=>{u.tipo='';u.firma='';u.pos=null});const ordered=[];FLOWS[S.flujo].forEach(([r,tipo,firma])=>{const u=S.users.find(u=>u.rol===r&&!u.tipo);if(u){u.tipo=tipo;u.firma=firma||'';ordered.push(u)}else missing.push(r)});S.users=ordered.concat(S.users.filter(u=>!u.tipo))}
-  render();if(missing.length)fail('Este flujo necesita usuarios con rol: '+missing.join(', '))}
- else if(t.dataset.u){const u=S.users[t.dataset.i];u[t.dataset.u]=t.value;
-  if(t.dataset.u==='tipo'){u.firma='';u.pos=null;S.flujo=''}
-  else if(t.dataset.u==='firma'){u.pos=null;S.flujo='';if(t.value==='Firma Digital'){render();openModal(+t.dataset.i);return}}
-  else if(t.dataset.u==='rol')S.flujo='';
-  render()}});
+ else if(t.id==='r'){if($('nf'))$('nf').innerHTML=opts(firmas({rol:t.value}),'','Seleccionar tipo');$('persona').innerHTML=persona({rol:t.value,firma:$('nf')?.value})}
+ else if(t.dataset.k){S[t.dataset.k]=t.checked;render()}
+ else if(t.dataset.u){const i=+t.dataset.i,s=S.slots[i],k=t.dataset.u,v=t.value;
+  if(k==='rol'&&Object.hasOwn(EXTERNOS,v)&&!externo(s)&&topeExternos()){render();fail('Solo se permiten 4 firmantes externos.');return}
+  if(v==='+'&&k==='rol'){render();openRole(i);return}
+  s[k]=v;if(k==='tipo')s.firma='';if(k==='rol'){s.u=null;if(!firmas(s).includes(s.firma))s.firma=''}
+  s.pos=null;render()}});
+// orden de firma: arrastrar (mouse o dedo) o flechas del teclado
+let drag=null;
+document.addEventListener('pointerdown',e=>{const tr=e.target.closest('tr.row');
+ if(!tr||e.button||e.target.closest('select,input,.x')||(e.pointerType==='touch'&&!e.target.closest('td.orden')))return;
+ e.preventDefault();e.target.releasePointerCapture(e.pointerId);drag=+tr.dataset.row;tr.className='row dragging'});
+document.addEventListener('pointermove',e=>{if(drag===null)return;const tr=document.elementFromPoint(e.clientX,e.clientY)?.closest('tr[data-row]');if(!tr||+tr.dataset.row===drag)return;
+ const to=+tr.dataset.row;if(!move(drag,to))return;drag=to;document.querySelector(`tr[data-row="${to}"]`).className='row dragging'});
+const drop=()=>{if(drag!==null){drag=null;render()}};
+document.addEventListener('pointerup',drop);
+document.addEventListener('pointercancel',drop);
+document.addEventListener('keydown',e=>{const h=e.target.closest('[data-drag]'),d={ArrowUp:-1,ArrowDown:1}[e.key];if(!h||!d)return;e.preventDefault();
+ const i=+h.dataset.drag,j=move(i,i+d)?i+d:i;document.querySelector(`[data-drag="${j}"]`).focus()});
 render();
 </script>
 </body>
